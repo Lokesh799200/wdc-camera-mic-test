@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- WDC domain verification: paste the exact value WDC shows for this web app (v1:<32 hex>). Must stay in <head>. -->
+  <meta name="meta-wearables-domain-verification" content="PASTE_VALUE_FROM_WDC">
+  <title>WDC Cam/Mic Test</title>
+  <style>
+    body { margin:0; background:#000; color:#fff; font:20px system-ui, sans-serif; text-align:center; }
+    h1 { font-size:22px; margin:10px 0; }
+    .row { display:flex; gap:10px; justify-content:center; margin:8px; }
+    button { font-size:20px; padding:14px 18px; border-radius:12px; border:2px solid #fff; background:#1d4ed8; color:#fff; }
+    button:focus { outline:4px solid #facc15; }
+    video { width:90%; max-width:420px; height:200px; background:#111; border:2px solid #444; border-radius:8px; }
+    .meter { width:80%; max-width:420px; height:22px; margin:8px auto; border:2px solid #fff; border-radius:6px; overflow:hidden; }
+    .bar { height:100%; width:0; background:#22c55e; transition:width .05s; }
+    .status { margin:6px; min-height:24px; }
+    .ok { color:#22c55e; } .err { color:#f87171; }
+  </style>
+</head>
+<body>
+  <h1>WDC Camera / Mic Permission Test</h1>
+  <div class="row">
+    <button id="camBtn">Request Camera</button>
+    <button id="micBtn">Request Mic</button>
+  </div>
+  <div class="row">
+    <button id="stopBtn">Stop All</button>
+    <button id="permBtn">Check State</button>
+  </div>
+  <video id="video" autoplay playsinline muted></video>
+  <div id="camStatus" class="status">Camera: not requested</div>
+  <div class="meter"><div id="bar" class="bar"></div></div>
+  <div id="micStatus" class="status">Mic: not requested</div>
+  <div id="permStatus" class="status"></div>
+
+<script>
+  const $ = id => document.getElementById(id);
+  let camStream = null, micStream = null, audioCtx = null, raf = null;
+  const ts = () => new Date().toLocaleTimeString();
+  const set = (el, text, cls) => { el.textContent = text + '  [' + ts() + ']'; el.className = 'status ' + (cls || ''); };
+
+  $('camBtn').onclick = async () => {
+    set($('camStatus'), 'Camera: requesting...');
+    try {
+      camStream = await navigator.mediaDevices.getUserMedia({ video: true });
+      $('video').srcObject = camStream;
+      const t = camStream.getVideoTracks()[0];
+      set($('camStatus'), 'Camera: ALLOWED - live (' + (t.label || 'video track') + ')', 'ok');
+      t.onended = () => set($('camStatus'), 'Camera: track ended', 'err');
+    } catch (e) {
+      set($('camStatus'), 'Camera: BLOCKED - ' + e.name + (e.message ? ': ' + e.message : ''), 'err');
+    }
+  };
+
+  $('micBtn').onclick = async () => {
+    set($('micStatus'), 'Mic: requesting...');
+    try {
+      micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const t = micStream.getAudioTracks()[0];
+      set($('micStatus'), 'Mic: ALLOWED - live (' + (t.label || 'audio track') + ') - speak to move the meter', 'ok');
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const an = audioCtx.createAnalyser(); an.fftSize = 512;
+      audioCtx.createMediaStreamSource(micStream).connect(an);
+      const buf = new Uint8Array(an.fftSize);
+      const loop = () => {
+        an.getByteTimeDomainData(buf);
+        let peak = 0; for (const v of buf) peak = Math.max(peak, Math.abs(v - 128));
+        $('bar').style.width = Math.min(100, peak / 128 * 300) + '%';
+        raf = requestAnimationFrame(loop);
+      };
+      loop();
+      t.onended = () => set($('micStatus'), 'Mic: track ended', 'err');
+    } catch (e) {
+      set($('micStatus'), 'Mic: BLOCKED - ' + e.name + (e.message ? ': ' + e.message : ''), 'err');
+    }
+  };
+
+  $('stopBtn').onclick = () => {
+    [camStream, micStream].forEach(s => s && s.getTracks().forEach(t => t.stop()));
+    camStream = micStream = null; $('video').srcObject = null;
+    if (raf) cancelAnimationFrame(raf); if (audioCtx) audioCtx.close(); audioCtx = null;
+    $('bar').style.width = '0';
+    set($('camStatus'), 'Camera: stopped'); set($('micStatus'), 'Mic: stopped');
+  };
+
+  $('permBtn').onclick = async () => {
+    const out = [];
+    for (const n of ['camera', 'microphone']) {
+      try { out.push(n + '=' + (await navigator.permissions.query({ name: n })).state); }
+      catch (e) { out.push(n + '=n/a'); }
+    }
+    set($('permStatus'), 'Permissions API: ' + out.join(', '));
+  };
+</script>
+</body>
+</html>
